@@ -21,5 +21,5 @@ module "gke" {
   subnetwork = data.terraform_remote_state.network.outputs.subnet_self_links["subnet-a"]
   
   min_nodes = 0
-  max_nodes = 3
+  max_nodes = 2
 }
