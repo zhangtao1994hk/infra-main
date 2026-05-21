@@ -18,7 +18,8 @@ module "network" {
     }
   ]
 
-  ssh_source_ranges = ["0.0.0.0/0"] # 后面建议改成你自己的IP
+  ssh_source_ranges = ["0.0.0.0/0"]
+  cloud_nat_region  = "us-central1"
 }
 
 output "subnet_self_links" {
