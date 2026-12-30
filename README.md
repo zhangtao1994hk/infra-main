@@ -1,40 +1,47 @@
 # infra-main
 
-这是一个 Terraform 基础设施仓库，按环境和模块组织云资源定义。
+多云 Terraform 基础设施仓库（GitOps），按 **云厂商 / 环境 / 组件** 组织资源定义，支持 AWS、GCP 与 Cloudflare。
 
 ## 目录结构
 
-- `lives/`
-  - 按环境划分部署目录
-  - `dev/`：开发环境
-    - `compute/`、`data/`、`dns/`、`gke/`、`network/`
-  - `prod/`：生产环境
-    - `gke/`、`network/`
-  - `staging/`：预发布环境
+```text
+infra-main/
+├── .github/workflows/
+│   ├── terraform-aws.yml      # AWS GitOps (PR plan / main apply)
+│   └── terraform-gcp.yml      # GCP GitOps (PR plan / main apply)
+├── lives/
+│   ├── aws/
+│   │   └── dev/
+│   │       ├── network/       # VPC、公有子网、IGW、路由表、基础安全组
+│   │       └── compute/       # 基础 EC2 服务器（Ubuntu 24.04 LTS）
+│   ├── gcp/
+│   │   ├── dev/
+│   │   │   ├── compute/
+│   │   │   ├── gke/
+│   │   │   └── network/
+│   │   └── prod/
+│   │       ├── gke/
+│   │       └── network/
+│   └── cloudflare/
+│       └── dev/
+│           └── dns/
+└── modules/
+    ├── aws-compute/           # AWS EC2 基础服务器模块
+    ├── aws-network/           # AWS VPC 与基础网络模块
+    ├── cloudflare-dns/        # Cloudflare DNS 记录模块
+    ├── gcp-compute/           # GCP GCE 模块
+    ├── gcp-gke/               # GCP GKE 模块
+    └── gcp-network/           # GCP VPC 网络模块
+```
 
-- `modules/`
-  - 可复用模块目录
-  - `cloudflare-dns/`
-  - `gcp-compute/`
-  - `gcp-gke/`
-  - `gcp-network/`
+## GitOps 工作流配置
 
-## 说明
+本仓库使用 GitHub Actions（OIDC 无长期密钥认证）：
+- 提交 PR 时自动触发 `terraform fmt`、`terraform validate`、`terraform plan` 并评论到 PR。
+- 合并到 `main` 分支后自动执行 `terraform apply`。
 
-本仓库用于管理多环境的 GCP 和 Cloudflare 基础设施。
+需要在 GitHub Repository Secrets 中配置以下变量：
+- **AWS**：`AWS_ROLE_ARN`（允许 GitHub OIDC 扮演的 IAM Role ARN，具备 S3 State 与 EC2/VPC 权限）
+- **GCP**：`GCP_WORKLOAD_IDENTITY_PROVIDER`、`GCP_SERVICE_ACCOUNT`
 
-- `lives/*` 中放置每个环境的 Terraform 配置和状态文件。
-- `modules/*` 中定义可以在多个环境复用的模块。
-
-## 约定
-
-- 开发环境目录通常包含更多子目录，用于单独管理计算、网络、DNS、GKE 等资源。
-- 生产和预发布环境目录通常只包含必要的资源配置。
-
-## 进入点建议
-
-1. 查看 `lives/dev/` 下的 `providers.tf` 和 `main.tf` 了解当前环境配置。
-2. 审查 `modules/` 中的模块输入输出定义。
-3. 根据需要在对应环境目录下执行 `terraform init` / `terraform plan` / `terraform apply`。
-
-> 注意：当前仓库中部分环境目录可能包含 `terraform.tfstate` 文件，实际使用时请确认状态是否已迁移到远程后端。
+> 注意：AWS 远程状态默认使用 S3 Bucket `zhangtao-tf-state-aws`（`ap-southeast-2`），首次执行前请确保该 S3 Bucket 已创建。GCP 沿用原有 GCS Bucket `zhangtao-tf-state` 与原有 prefix，不影响存量状态。

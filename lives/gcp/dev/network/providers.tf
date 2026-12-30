@@ -1,7 +1,7 @@
 terraform {
   backend "gcs" {
     bucket = "zhangtao-tf-state"
-    prefix = "infra-main/lives/dev/network"  # 👈 每个目录不一样
+    prefix = "infra-main/lives/dev/network" # 👈 每个目录不一样
   }
   required_providers {
     google = {

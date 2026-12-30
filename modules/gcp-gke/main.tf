@@ -4,11 +4,11 @@ resource "google_container_cluster" "primary" {
   location = var.region
 
   remove_default_node_pool = true
-  initial_node_count = 1
+  initial_node_count       = 1
 
   deletion_protection = false
-  network    = var.network
-  subnetwork = var.subnetwork
+  network             = var.network
+  subnetwork          = var.subnetwork
 
   ip_allocation_policy {}
 
@@ -37,9 +37,9 @@ resource "google_container_cluster" "primary" {
 }
 
 resource "google_container_node_pool" "primary_nodes" {
-  name       = "${var.name}-${var.env}-pool"
-  cluster    = google_container_cluster.primary.name
-  location   = var.region
+  name     = "${var.name}-${var.env}-pool"
+  cluster  = google_container_cluster.primary.name
+  location = var.region
 
   autoscaling {
     min_node_count = var.min_nodes
