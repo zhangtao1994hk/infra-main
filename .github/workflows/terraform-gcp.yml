@@ -1,0 +1,143 @@
+name: Terraform GCP GitOps
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "lives/gcp/**"
+      - "modules/gcp-*/**"
+      - ".github/workflows/terraform-gcp.yml"
+  push:
+    branches: [main]
+    paths:
+      - "lives/gcp/**"
+      - "modules/gcp-*/**"
+  workflow_dispatch:
+    inputs:
+      working_dir:
+        description: "Target directory (e.g. lives/gcp/dev/network or lives/gcp/dev/compute)"
+        required: true
+        default: "lives/gcp/dev/compute"
+      action:
+        description: "Terraform action"
+        type: choice
+        options: [plan, apply]
+        default: plan
+
+permissions:
+  id-token: write
+  contents: read
+  pull-requests: write
+
+concurrency:
+  group: terraform-gcp-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  detect-targets:
+    runs-on: ubuntu-latest
+    outputs:
+      targets: ${{ steps.set-targets.outputs.targets }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine changed GCP directories
+        id: set-targets
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "targets=[\"${{ inputs.working_dir }}\"]" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            CHANGED=$(git diff --name-only origin/${{ github.base_ref }}...HEAD)
+          else
+            CHANGED=$(git diff --name-only HEAD~1 HEAD)
+          fi
+
+          if echo "$CHANGED" | grep -q "^modules/gcp-"; then
+            echo 'targets=["lives/gcp/dev/network","lives/gcp/dev/compute","lives/gcp/dev/gke"]' >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          DIRS=$(echo "$CHANGED" | grep "^lives/gcp/" | xargs -I{} dirname {} | sort -u)
+          ORDERED=$(echo "$DIRS" | awk '/network/{print "1 " $0; next} /compute/{print "2 " $0; next} /gke/{print "3 " $0; next} {print "4 " $0}' | sort | cut -d' ' -f2-)
+          JSON=$(echo "$ORDERED" | jq -R -s -c 'split("\n") | map(select(length > 0))')
+          echo "targets=$JSON" >> "$GITHUB_OUTPUT"
+
+  terraform:
+    needs: detect-targets
+    if: needs.detect-targets.outputs.targets != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      max-parallel: 1
+      matrix:
+        working_dir: ${{ fromJson(needs.detect-targets.outputs.targets) }}
+    defaults:
+      run:
+        working-directory: ${{ matrix.working_dir }}
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (WIF)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WORKLOAD_IDENTITY_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Setup Terraform
+        uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.9.8"
+
+      - name: Terraform Format Check
+        run: terraform fmt -check -recursive
+
+      - name: Terraform Init
+        run: terraform init
+
+      - name: Terraform Validate
+        run: terraform validate
+
+      - name: Terraform Plan
+        id: plan
+        run: terraform plan -no-color -out=tfplan
+        continue-on-error: true
+
+      - name: Comment Plan on PR
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const output = `#### Terraform Plan (${{ matrix.working_dir }})
+            - \`fmt\`: success
+            - \`validate\`: success
+            - \`plan\`: ${{ steps.plan.outcome }}
+
+            <details><summary>Show Plan Output</summary>
+
+            \`\`\`hcl
+            ${{ steps.plan.outputs.stdout }}
+            \`\`\`
+
+            </details>`;
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: output
+            });
+
+      - name: Fail if Plan failed
+        if: steps.plan.outcome == 'failure'
+        run: exit 1
+
+      - name: Terraform Apply
+        if: >
+          (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+          (github.event_name == 'workflow_dispatch' && inputs.action == 'apply')
+        run: terraform apply -auto-approve tfplan
